@@ -246,7 +246,7 @@ async function createGuerrillaPost(payload) {
           setFImg(null);
         };
 
-        const submitForm = (e) => {
+        const submitForm = async(e) => {
           e.preventDefault();
           const startTime = new Date(`${fDate}T${fTime}:00`).toISOString();
           const payload = {
@@ -261,15 +261,29 @@ async function createGuerrillaPost(payload) {
           if (editingPost) {
             setPosts((prev) => prev.map((p) => (p.id === editingPost.id ? { ...p, ...payload } : p)));
             notify('募集を更新しました');
-          } else {
-            const newPost = {
-              id: 'p-' + Date.now(),
-              authorId: user ? user.id : 'local-demo',
-              status: 'open',
-              createdAt: new Date().toISOString(),
-              ...payload,
-            };
-            setPosts((prev) => [newPost, ...prev]);
+             } else {
+      const newPost = {
+        id: 'p-' + Date.now(),
+        authorId: user ? user.id : 'local-demo',
+        status: 'open',
+        createdAt: new Date().toISOString(),
+        ...payload,
+      };
+
+      try {
+        const saved = await createGuerrillaPost({
+          author_id: newPost.authorId,
+          start_time: payload.startTime,
+          memo: payload.memo || '',
+          image_url: payload.imageUrl || null,
+        });
+        const inserted = Array.isArray(saved) && saved[0] ? saved[0] : newPost;
+        setPosts((prev) => [inserted, ...prev]);
+        notify('募集を投稿しました');
+      } catch (e) {
+        alert(e.message);
+      }
+    }
             notify('ゲリラを掲載しました');
           }
           resetForm();
