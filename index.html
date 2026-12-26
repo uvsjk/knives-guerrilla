@@ -67,6 +67,30 @@
         return await res.json();
       }
 
+      async function updateGuerrillaPost(id, payload) {
+        const res = await fetch(
+          `${SUPABASE_URL}/rest/v1/guerrilla_posts?id=eq.${encodeURIComponent(id)}`,
+          {
+            method: 'PATCH',
+            headers: SUPABASE_HEADERS,
+            body: JSON.stringify(payload)
+          }
+        );
+        if (!res.ok) throw new Error(`更新失敗 (${res.status}): ${await res.text()}`);
+        return await res.json();
+      }
+
+      async function deleteGuerrillaPost(id) {
+        const res = await fetch(
+          `${SUPABASE_URL}/rest/v1/guerrilla_posts?id=eq.${encodeURIComponent(id)}`,
+          {
+            method: 'DELETE',
+            headers: SUPABASE_HEADERS
+          }
+        );
+        if (!res.ok) throw new Error(`削除失敗 (${res.status}): ${await res.text()}`);
+      }
+
       const APP_ICON_URL = './logo.jpg.JPG';
       const STORAGE_POSTS = 'knives_guerrilla_posts_v4';
       const STORAGE_BOOKMARKS = 'knives_guerrilla_bookmarks_v4';
@@ -280,8 +304,29 @@
           };
 
           if (editingPost) {
-            setPosts((prev) => prev.map((p) => (p.id === editingPost.id ? { ...p, ...payload } : p)));
-            notify('募集を更新しました');
+            if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+              try {
+                const updated = await updateGuerrillaPost(editingPost.id, {
+                  start_time: payload.startTime,
+                  format: payload.format,
+                  map: payload.map,
+                  prize_amount: payload.prizeAmount,
+                  memo: payload.memo || '',
+                  x_url: payload.xUrl,
+                  image_url: payload.imageUrl || null,
+                });
+                const row = Array.isArray(updated) && updated[0] ? updated[0] : null;
+                const merged = normalizePost(row || {}, { ...editingPost, ...payload });
+                setPosts((prev) => prev.map((p) => (p.id === editingPost.id ? merged : p)));
+                notify('募集を更新しました');
+              } catch (e) {
+                alert(e.message);
+                return;
+              }
+            } else {
+              setPosts((prev) => prev.map((p) => (p.id === editingPost.id ? { ...p, ...payload } : p)));
+              notify('募集を更新しました');
+            }
           } else {
             const newPost = normalizePost({
               authorId: user ? user.id : 'local-demo',
@@ -551,8 +596,16 @@
                         <button type="button" onClick={() => startEdit(selectedPost)} className="py-2.5 rounded-xl bg-slate-800 text-xs font-bold">編集する</button>
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={async () => {
                             const next = selectedPost.status === 'open' ? 'closed' : 'open';
+                            if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+                              try {
+                                await updateGuerrillaPost(selectedPost.id, { status: next });
+                              } catch (e) {
+                                alert(e.message);
+                                return;
+                              }
+                            }
                             setPosts((prev) => prev.map((p) => (p.id === selectedPost.id ? { ...p, status: next } : p)));
                             notify(next === 'closed' ? '締め切りました' : '受付を再開しました');
                           }}
@@ -564,7 +617,15 @@
                       ) : (
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={async () => {
+                            if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+                              try {
+                                await deleteGuerrillaPost(selectedPost.id);
+                              } catch (e) {
+                                alert(e.message);
+                                return;
+                              }
+                            }
                             setPosts((prev) => prev.filter((p) => p.id !== selectedPost.id));
                             setSelectedId(null);
                             notify('削除しました');
