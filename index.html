@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="ja" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+    <title>荒野ゲリラ掲示板</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+      body { background: #0f172a; color: #f1f5f9; -webkit-tap-highlight-color: transparent; }
+      .no-scrollbar::-webkit-scrollbar { display: none; }
+      .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+      const { useEffect, useMemo, useRef, useState } = React;
+
+      // Supabaseを使う場合は下の2つを書き換える（空のままならlocalStorageで動作）
+      const SUPABASE_URL = '';
+      const SUPABASE_ANON_KEY = '';
+
+      const APP_ICON_URL = './logo.jpg';
+      const STORAGE_POSTS = 'knives_guerrilla_posts_v4';
+      const STORAGE_BOOKMARKS = 'knives_guerrilla_bookmarks_v4';
+      const STORAGE_USER = 'knives_guerrilla_mock_user_v1';
+
+      const FORMATS = ['シングル', 'デュオ', 'スクワッド', 'クインテット'];
+      const MAPS = ['嵐の半島', '激戦野原', '東京決戦', '孤島作戦', 'その他'];
+
+      const XLogo = ({ className = 'w-5 h-5' }) => (
+        <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
+          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+        </svg>
+      );
+
+      const makeFlyer = (format, map, prize, accent, label) => {
+        const prizeTxt = prize > 0 ? `PRIZE ¥${Number(prize).toLocaleString()}` : 'CUSTOM ROOM';
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="500" viewBox="0 0 900 500">
+          <defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#090d16"/><stop offset="60%" stop-color="#1e293b"/><stop offset="100%" stop-color="#0f172a"/>
+          </linearGradient></defs>
+          <rect width="900" height="500" fill="url(#g)"/>
+          <circle cx="760" cy="110" r="190" fill="${accent}" opacity="0.16"/>
+          <rect x="36" y="36" width="828" height="428" rx="20" fill="none" stroke="${accent}" stroke-opacity="0.6" stroke-width="3"/>
+          <text x="72" y="108" fill="${accent}" font-family="sans-serif" font-size="28" font-weight="800" letter-spacing="5">荒野ゲリラ掲示板</text>
+          <text x="72" y="218" fill="#f8fafc" font-family="sans-serif" font-size="64" font-weight="900">${format} GUERRILLA</text>
+          <text x="72" y="292" fill="#e2e8f0" font-family="sans-serif" font-size="34" font-weight="700">${map} / ${label}</text>
+          <rect x="72" y="344" width="360" height="64" rx="12" fill="${accent}"/>
+          <text x="252" y="387" text-anchor="middle" fill="#0f172a" font-family="sans-serif" font-size="30" font-weight="900">${prizeTxt}</text>
+        </svg>`;
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      };
+
+      const seedPosts = () => {
+        const now = Date.now();
+        const at = (m) => new Date(now + m * 60000).toISOString();
+        return [
+          { id: 's1', authorId: 'local-demo', startTime: at(25), format: 'スクワッド', map: '嵐の半島', prizeAmount: 2000, memo: '1位PayPay2000円。開始10分前パスツイ。', xUrl: 'https://x.com/home', imageUrl: makeFlyer('SQUAD', '嵐の半島', 2000, '#f97316', 'NIGHT CUP'), status: 'open', createdAt: at(-60) },
+          { id: 's2', authorId: 'local-demo', startTime: at(95), format: 'デュオ', map: '激戦野原', prizeAmount: 1000, memo: '2連戦予定。リザルト提出必須。', xUrl: 'https://x.com/home', imageUrl: makeFlyer('DUO', '激戦野原', 1000, '#10b981', 'DUO RUSH'), status: 'open', createdAt: at(-50) },
+          { id: 's3', authorId: 'local-demo', startTime: at(190), format: 'シングル', map: '東京決戦', prizeAmount: 0, memo: '調整用カスタム。通話なしOK。', xUrl: 'https://x.com/home', imageUrl: null, status: 'open', createdAt: at(-40) },
+          { id: 's4', authorId: 'local-demo', startTime: at(310), format: 'クインテット', map: '孤島作戦', prizeAmount: 5000, memo: '確定枠あり、残り枠はリプ先着。', xUrl: 'https://x.com/home', imageUrl: makeFlyer('QUINTET', '孤島作戦', 5000, '#f59e0b', 'FINAL'), status: 'open', createdAt: at(-30) },
+        ];
+      };
+
+      const toDateVal = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+      const toTimeVal = (d) => `${String(d.getHours()).padStart(2,'0')}:${d.getMinutes() >= 30 ? '30' : '00'}`;
+      const fmtDt = (iso) => {
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return '';
+        const w = ['日','月','火','水','木','金','土'][d.getDay()];
+        return `${d.getMonth()+1}/${d.getDate()}(${w}) ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+      };
+
+      const compressImage = (file) => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('読み込み失敗'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('画像解析失敗'));
+          img.onload = () => {
+            const scale = img.width > 900 ? 900 / img.width : 1;
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', 0.72));
+          };
+          img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+      });
+
+      const TimePicker = ({ value, onChange, allowEmpty = false }) => {
+        const [h, m] = value ? value.split(':') : ['', '00'];
+        const min = m === '30' ? '30' : '00';
+        return (
+          <div className="flex items-center gap-1.5">
+            <select
+              value={h}
+              onChange={(e) => onChange(e.target.value ? `${e.target.value}:${min}` : '')}
+              className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-sm text-slate-100"
+            >
+              {allowEmpty && <option value="">開始なし</option>}
+              {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')).map((hr) => (
+                <option key={hr} value={hr}>{hr}時</option>
+              ))}
+            </select>
+            <div className="inline-flex rounded-lg overflow-hidden border border-slate-700 bg-slate-900">
+              {['00', '30'].map((mm) => (
+                <button
+                  key={mm}
+                  type="button"
+                  disabled={allowEmpty && !h}
+                  onClick={() => onChange(`${h || '21'}:${mm}`)}
+                  className={`px-2.5 py-2 text-xs font-bold ${value !== '' && min === mm ? 'bg-orange-500 text-slate-950' : 'text-slate-300 disabled:opacity-40'}`}
+                >:{mm}</button>
+              ))}
+            </div>
+          </div>
+        );
+      };
+
+      function App() {
+        const [tab, setTab] = useState('home');
+        const [posts, setPosts] = useState(() => {
+          try {
+            const raw = localStorage.getItem(STORAGE_POSTS);
+            return raw ? JSON.parse(raw) : seedPosts();
+          } catch { return seedPosts(); }
+        });
+        const [bookmarks, setBookmarks] = useState(() => {
+          try { return JSON.parse(localStorage.getItem(STORAGE_BOOKMARKS) || '[]'); } catch { return []; }
+        });
+        const [user, setUser] = useState(() => {
+          try { return JSON.parse(localStorage.getItem(STORAGE_USER) || 'null'); } catch { return null; }
+        });
+        const [fmtFilter, setFmtFilter] = useState('すべて');
+        const [dateFilter, setDateFilter] = useState('');
+        const [timeFilter, setTimeFilter] = useState('');
+        const [selectedId, setSelectedId] = useState(null);
+        const [editingPost, setEditingPost] = useState(null);
+        const [zoomUrl, setZoomUrl] = useState(null);
+        const [iconOk, setIconOk] = useState(true);
+        const [confirmDel, setConfirmDel] = useState(false);
+        const [toast, setToast] = useState('');
+        const [nowMs, setNowMs] = useState(() => Date.now());
+
+        // フォーム状態
+        const [fDate, setFDate] = useState(toDateVal(new Date()));
+        const [fTime, setFTime] = useState('21:00');
+        const [fFmt, setFFmt] = useState('スクワッド');
+        const [fMap, setFMap] = useState('嵐の半島');
+        const [fPrize, setFPrize] = useState('');
+        const [fMemo, setFMemo] = useState('');
+        const [fXUrl, setFXUrl] = useState('');
+        const [fImg, setFImg] = useState(null);
+        const fileRef = useRef(null);
+
+        const notify = (msg) => {
+          setToast(msg);
+          setTimeout(() => setToast(''), 2200);
+        };
+
+        useEffect(() => {
+          const t = setInterval(() => setNowMs(Date.now()), 30000);
+          return () => clearInterval(t);
+        }, []);
+
+        useEffect(() => {
+          try { localStorage.setItem(STORAGE_POSTS, JSON.stringify(posts)); } catch {}
+        }, [posts]);
+
+        useEffect(() => {
+          try { localStorage.setItem(STORAGE_BOOKMARKS, JSON.stringify(bookmarks)); } catch {}
+        }, [bookmarks]);
+
+        const startEdit = (post) => {
+          const d = new Date(post.startTime);
+          setEditingPost(post);
+          setFDate(toDateVal(d));
+          setFTime(toTimeVal(d));
+          setFFmt(post.format);
+          setFMap(post.map);
+          setFPrize(post.prizeAmount ? String(post.prizeAmount) : '');
+          setFMemo(post.memo || '');
+          setFXUrl(post.xUrl || '');
+          setFImg(post.imageUrl || null);
+          setSelectedId(null);
+          setTab('post');
+        };
+
+        const resetForm = () => {
+          setEditingPost(null);
+          setFDate(toDateVal(new Date()));
+          setFTime('21:00');
+          setFFmt('スクワッド');
+          setFMap('嵐の半島');
+          setFPrize('');
+          setFMemo('');
+          setFXUrl('');
+          setFImg(null);
+        };
+
+        const submitForm = (e) => {
+          e.preventDefault();
+          const startTime = new Date(`${fDate}T${fTime}:00`).toISOString();
+          const payload = {
+            startTime,
+            format: fFmt,
+            map: fMap,
+            prizeAmount: Math.max(0, Number(fPrize) || 0),
+            memo: fMemo.trim(),
+            xUrl: (fXUrl.trim() || 'https://x.com/home'),
+            imageUrl: fImg,
+          };
+          if (editingPost) {
+            setPosts((prev) => prev.map((p) => (p.id === editingPost.id ? { ...p, ...payload } : p)));
+            notify('募集を更新しました');
+          } else {
+            const newPost = {
+              id: 'p-' + Date.now(),
+              authorId: user ? user.id : 'local-demo',
+              status: 'open',
+              createdAt: new Date().toISOString(),
+              ...payload,
+            };
+            setPosts((prev) => [newPost, ...prev]);
+            notify('ゲリラを掲載しました');
+          }
+          resetForm();
+          setTab('home');
+        };
+
+        const toggleBookmark = (id) => {
+          setBookmarks((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+        };
+
+        const visiblePosts = useMemo(() => {
+          const minStart = timeFilter
+            ? Number(timeFilter.split(':')[0]) * 60 + Number(timeFilter.split(':')[1] || 0)
+            : null;
+          return posts
+            .filter((p) => new Date(p.startTime).getTime() >= nowMs)
+            .filter((p) => (fmtFilter === 'すべて' ? true : p.format === fmtFilter))
+            .filter((p) => {
+              const d = new Date(p.startTime);
+              if (dateFilter && toDateVal(d) !== dateFilter) return false;
+              if (minStart !== null && d.getHours() * 60 + d.getMinutes() < minStart) return false;
+              return true;
+            })
+            .sort((a, b) => new Date(a.startTime) - new Date(b.startTime));
+        }, [posts, nowMs, fmtFilter, dateFilter, timeFilter]);
+
+        const savedPosts = useMemo(
+          () => posts.filter((p) => bookmarks.includes(p.id)),
+          [posts, bookmarks]
+        );
+
+        const selectedPost = posts.find((p) => p.id === selectedId) || null;
+        const canManage = !SUPABASE_URL || !SUPABASE_ANON_KEY || (user && selectedPost && user.id === selectedPost.authorId);
+
+        const renderCard = (post) => {
+          const isClosed = post.status === 'closed';
+          const soon = !isClosed && (new Date(post.startTime).getTime() - nowMs) / 60000 <= 30;
+          return (
+            <article
+              key={post.id}
+              onClick={() => { setConfirmDel(false); setSelectedId(post.id); }}
+              className="bg-[#1e293b] border border-slate-800 hover:border-orange-500/60 rounded-2xl overflow-hidden cursor-pointer"
+            >
+              {post.imageUrl && (
+                <img src={post.imageUrl} alt="" className="w-full aspect-[16/9] object-cover bg-slate-950" />
+              )}
+              <div className="p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${isClosed ? 'bg-slate-700 text-slate-300 border-slate-600' : soon ? 'bg-orange-500/20 text-orange-300 border-orange-500/40' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'}`}>
+                      {isClosed ? '締切' : soon ? 'まもなく開催' : '受付中'}
+                    </span>
+                    <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-orange-500/15 text-orange-300 border border-orange-500/30">{post.format}</span>
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-900 text-slate-300 border border-slate-700">{post.map}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); toggleBookmark(post.id); }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${bookmarks.includes(post.id) ? 'bg-orange-500/20 text-orange-300 border-orange-500/40' : 'bg-slate-900 text-slate-400 border-slate-700'}`}
+                  >
+                    {bookmarks.includes(post.id) ? '保存済' : '保存'}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-base font-black text-slate-50">{fmtDt(post.startTime)}</span>
+                  {post.prizeAmount > 0 ? (
+                    <span className="text-sm font-black text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 rounded-lg">
+                      ¥{Number(post.prizeAmount).toLocaleString()}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-slate-400">賞金なし</span>
+                  )}
+                </div>
+                {post.memo && <p className="text-sm text-slate-300 line-clamp-2">{post.memo}</p>}
+              </div>
+            </article>
+          );
+        };
+
+        return (
+          <div className="min-h-screen pb-24">
+            <header className="sticky top-0 z-30 bg-[#0f172a]/95 backdrop-blur border-b border-slate-800">
+              <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between">
+                <div className="w-16" />
+                <div className="flex items-center gap-2.5">
+                  {iconOk ? (
+                    <img src={APP_ICON_URL} alt="" onError={() => setIconOk(false)} className="w-8 h-8 rounded-full object-cover border border-orange-500/60" />
+                  ) : (
+                    <div className="w-8 h-8 rounded-full bg-orange-500/20 border border-orange-500/60 flex items-center justify-center text-orange-400 font-black text-xs">荒</div>
+                  )}
+                  <h1 className="text-base font-black text-slate-50">荒野ゲリラ掲示板</h1>
+                </div>
+                <div className="w-16 flex justify-end">
+                  {user ? (
+                    <button type="button" onClick={() => { setUser(null); localStorage.removeItem(STORAGE_USER); notify('退出しました'); }} className="text-[11px] font-bold px-2 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-700">退出</button>
+                  ) : (
+                    <button type="button" onClick={() => { const u = { id: 'local-demo', handle: '@knives_ops' }; setUser(u); localStorage.setItem(STORAGE_USER, JSON.stringify(u)); notify('X連携しました'); }} className="text-[11px] font-bold px-2 py-1 rounded-lg bg-white text-slate-950">X連携</button>
+                  )}
+                </div>
+              </div>
+            </header>
+
+            <main className="max-w-xl mx-auto px-4 pt-4 space-y-4">
+              {tab === 'home' && (
+                <>
+                  <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                    {['すべて', ...FORMATS].map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setFmtFilter(f)}
+                        className={`shrink-0 px-3.5 py-2 rounded-full text-xs font-extrabold border ${fmtFilter === f ? 'bg-orange-500 text-slate-950 border-orange-500' : 'bg-[#1e293b] text-slate-300 border-slate-700'}`}
+                      >{f}</button>
+                    ))}
+                  </div>
+
+                  <div className="bg-[#1e293b] border border-slate-800 rounded-2xl p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-300">開催日時で絞込（以降）</span>
+                      {(dateFilter || timeFilter) && (
+                        <button type="button" onClick={() => { setDateFilter(''); setTimeFilter(''); }} className="text-xs font-bold text-orange-400">クリア</button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-sm text-slate-100" />
+                      <TimePicker value={timeFilter} onChange={setTimeFilter} allowEmpty />
+                      {timeFilter && <span className="text-xs text-slate-400">〜以降</span>}
+                    </div>
+                  </div>
+
+                  {visiblePosts.length === 0 ? (
+                    <div className="bg-[#1e293b] border border-slate-800 rounded-2xl p-10 text-center text-sm text-slate-400">該当する募集がありません</div>
+                  ) : (
+                    <div className="space-y-3">{visiblePosts.map(renderCard)}</div>
+                  )}
+                </>
+              )}
+
+              {tab === 'post' && (
+                <form onSubmit={submitForm} className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-black">{editingPost ? '募集を編集' : 'ゲリラを掲載'}</h2>
+                    {editingPost && <button type="button" onClick={() => { resetForm(); setTab('home'); }} className="text-xs font-bold text-slate-300">キャンセル</button>}
+                  </div>
+                  <div className="bg-[#1e293b] border border-slate-800 rounded-2xl p-4 space-y-3">
+                    <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const url = await compressImage(file);
+                      setFImg(url);
+                    }} />
+                    {fImg ? (
+                      <div className="space-y-2">
+                        <img src={fImg} alt="" className="w-full aspect-[16/9] object-cover rounded-xl" />
+                        <div className="flex gap-2">
+                          <button type="button" onClick={() => fileRef.current?.click()} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold">差し替え</button>
+                          <button type="button" onClick={() => setFImg(null)} className="px-3 py-2 rounded-xl bg-rose-500/20 text-rose-300 text-xs font-bold">削除</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button type="button" onClick={() => fileRef.current?.click()} className="w-full py-6 rounded-xl border-2 border-dashed border-slate-700 text-xs font-bold text-slate-300">フライヤー画像を選択（任意）</button>
+                    )}
+
+                    <div className="flex flex-wrap gap-2">
+                      <input type="date" value={fDate} onChange={(e) => setFDate(e.target.value)} className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-sm" />
+                      <TimePicker value={fTime} onChange={setFTime} />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {FORMATS.map((f) => (
+                        <button key={f} type="button" onClick={() => setFFmt(f)} className={`py-2.5 rounded-xl text-xs font-extrabold border ${fFmt === f ? 'bg-orange-500 text-slate-950 border-orange-500' : 'bg-slate-900 text-slate-300 border-slate-700'}`}>{f}</button>
+                      ))}
+                    </div>
+
+                    <select value={fMap} onChange={(e) => setFMap(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm">
+                      {MAPS.map((m) => <option key={m} value={m}>{m}</option>)}
+                    </select>
+
+                    <input type="number" min="0" step="100" value={fPrize} onChange={(e) => setFPrize(e.target.value)} placeholder="賞金金額（円・任意）" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                    <textarea rows={3} value={fMemo} onChange={(e) => setFMemo(e.target.value)} placeholder="ルール・詳細メモ" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                    <input type="url" value={fXUrl} onChange={(e) => setFXUrl(e.target.value)} placeholder="https://x.com/your_id" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                  </div>
+                  <button type="submit" className="w-full py-3.5 rounded-2xl bg-orange-500 text-slate-950 font-black text-sm">{editingPost ? '変更を保存する' : '掲載する'}</button>
+                </form>
+              )}
+
+              {tab === 'saved' && (
+                <div className="space-y-3">
+                  <h2 className="text-base font-black">保存済み</h2>
+                  {savedPosts.length === 0 ? (
+                    <div className="bg-[#1e293b] border border-slate-800 rounded-2xl p-10 text-center text-sm text-slate-400">保存したゲリラはありません</div>
+                  ) : savedPosts.map(renderCard)}
+                </div>
+              )}
+            </main>
+
+            <nav className="fixed bottom-0 inset-x-0 z-30 bg-[#0f172a]/95 border-t border-slate-800">
+              <div className="max-w-xl mx-auto grid grid-cols-3 h-16">
+                {[['home','一覧'],['post','投稿'],['saved','保存済み']].map(([k, label]) => (
+                  <button key={k} type="button" onClick={() => { if (k !== 'post') setEditingPost(null); setTab(k); }} className={`text-xs font-extrabold ${tab === k ? 'text-orange-400' : 'text-slate-400'}`}>{label}</button>
+                ))}
+              </div>
+            </nav>
+
+            {selectedPost && (
+              <div onClick={() => setSelectedId(null)} className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4">
+                <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#1e293b] border border-slate-700 rounded-t-3xl sm:rounded-3xl p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-black text-orange-300">{selectedPost.format} / {selectedPost.map}</span>
+                    <button type="button" onClick={() => setSelectedId(null)} className="px-3 py-1 rounded-xl bg-slate-900 text-xs font-bold">閉じる</button>
+                  </div>
+                  {selectedPost.imageUrl && (
+                    <img src={selectedPost.imageUrl} alt="" onClick={() => setZoomUrl(selectedPost.imageUrl)} className="w-full aspect-[16/9] object-cover rounded-2xl cursor-zoom-in" />
+                  )}
+                  <div className="text-sm font-black text-slate-50">
+                    {fmtDt(selectedPost.startTime)} {selectedPost.prizeAmount > 0 ? `・ ¥${Number(selectedPost.prizeAmount).toLocaleString()}` : ''}
+                  </div>
+                  {selectedPost.memo && <p className="text-sm text-slate-200 whitespace-pre-wrap bg-slate-900 p-3 rounded-xl">{selectedPost.memo}</p>}
+                  <a href={selectedPost.xUrl} target="_blank" rel="noopener noreferrer" className="w-full py-4 rounded-2xl bg-white text-slate-950 font-black text-base flex items-center justify-center gap-2.5">
+                    <XLogo className="w-5 h-5" />
+                    Xで応募する
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const txt = `【荒野ゲリラ】${selectedPost.format}/${selectedPost.map} ${fmtDt(selectedPost.startTime)} ${selectedPost.xUrl}`;
+                      navigator.clipboard?.writeText(txt).then(() => notify('X投稿テンプレをコピーしました'));
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold"
+                  >X投稿テンプレをコピー</button>
+
+                  {canManage && (
+                    <div className="pt-2 border-t border-slate-800 space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <button type="button" onClick={() => startEdit(selectedPost)} className="py-2.5 rounded-xl bg-slate-800 text-xs font-bold">編集する</button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = selectedPost.status === 'open' ? 'closed' : 'open';
+                            setPosts((prev) => prev.map((p) => (p.id === selectedPost.id ? { ...p, status: next } : p)));
+                            notify(next === 'closed' ? '締め切りました' : '受付を再開しました');
+                          }}
+                          className="py-2.5 rounded-xl bg-slate-800 text-xs font-bold"
+                        >{selectedPost.status === 'open' ? '募集終了（締切）' : '受付を再開する'}</button>
+                      </div>
+                      {!confirmDel ? (
+                        <button type="button" onClick={() => setConfirmDel(true)} className="w-full py-2.5 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30 text-xs font-bold">削除</button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPosts((prev) => prev.filter((p) => p.id !== selectedPost.id));
+                            setSelectedId(null);
+                            notify('削除しました');
+                          }}
+                          className="w-full py-2.5 rounded-xl bg-rose-600 text-white text-xs font-black"
+                        >本当に削除する</button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {zoomUrl && (
+              <div onClick={() => setZoomUrl(null)} className="fixed inset-0 z-[60] bg-black/95 flex items-center justify-center p-4">
+                <img src={zoomUrl} alt="" className="max-w-full max-h-[88vh] object-contain rounded-xl" />
+              </div>
+            )}
+
+            {toast && (
+              <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-full bg-slate-900 border border-orange-500/60 text-xs font-bold">
+                {toast}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+  </body>
+</html>
