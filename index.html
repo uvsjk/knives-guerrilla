@@ -546,4 +546,54 @@
                   >X投稿テンプレをコピー</button>
 
                   {canManage && (
-                    <div className="pt-2 border-t border-slate-80
+                    <div className="pt-2 border-t border-slate-800 space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <button type="button" onClick={() => startEdit(selectedPost)} className="py-2.5 rounded-xl bg-slate-800 text-xs font-bold">編集する</button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = selectedPost.status === 'open' ? 'closed' : 'open';
+                            setPosts((prev) => prev.map((p) => (p.id === selectedPost.id ? { ...p, status: next } : p)));
+                            notify(next === 'closed' ? '締め切りました' : '受付を再開しました');
+                          }}
+                          className="py-2.5 rounded-xl bg-slate-800 text-xs font-bold"
+                        >{selectedPost.status === 'open' ? '募集終了（締切）' : '受付を再開する'}</button>
+                      </div>
+                      {!confirmDel ? (
+                        <button type="button" onClick={() => setConfirmDel(true)} className="w-full py-2.5 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30 text-xs font-bold">削除</button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPosts((prev) => prev.filter((p) => p.id !== selectedPost.id));
+                            setSelectedId(null);
+                            notify('削除しました');
+                          }}
+                          className="w-full py-2.5 rounded-xl bg-rose-600 text-white text-xs font-black"
+                        >本当に削除する</button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {zoomUrl && (
+              <div onClick={() => setZoomUrl(null)} className="fixed inset-0 z-[60] bg-black/95 flex items-center justify-center p-4">
+                <img src={zoomUrl} alt="" className="max-w-full max-h-[88vh] object-contain rounded-xl" />
+              </div>
+            )}
+
+            {toast && (
+              <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-full bg-slate-900 border border-orange-500/60 text-xs font-bold">
+                {toast}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+  </body>
+</html>
