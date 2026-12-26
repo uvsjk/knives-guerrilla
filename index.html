@@ -8,8 +8,6 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     body { background: #09090b; color: #f4f4f5; -webkit-tap-highlight-color: transparent; }
-    .no-scrollbar::-webkit-scrollbar { display: none; }
-    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
   </style>
 </head>
 <body class="min-h-screen pb-24">
@@ -55,7 +53,7 @@
     <section id="viewPost" class="hidden">
       <div id="loginGate" class="hidden rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-center space-y-4">
         <p class="text-sm text-zinc-300">ゲリラを投稿するには、Xアカウントでログインしてください。</p>
-        <button id="gateLoginBtn" class="inline-flex items-center justify-center rounded-xl bg-white px-5 py-2.5 text-sm font-bold text-black hover:bg-zinc-200">
+        <button id="gateLoginBtn" type="button" class="inline-flex items-center justify-center rounded-xl bg-white px-5 py-2.5 text-sm font-bold text-black hover:bg-zinc-200">
           Xでログインして投稿する
         </button>
       </div>
@@ -124,7 +122,7 @@
         </div>
 
         <div>
-          <label class="mb-1 block text-xs font-medium text-zinc-300">応募用Xリンク（空ならログイン中のXへ案内）</label>
+          <label class="mb-1 block text-xs font-medium text-zinc-300">応募用Xリンク（空なら主催者のXへ案内）</label>
           <input id="fEntryUrl" type="url" placeholder="https://x.com/..."
             class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none" />
         </div>
@@ -153,9 +151,9 @@
 
   <nav class="fixed bottom-0 left-0 right-0 z-30 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur">
     <div class="mx-auto grid max-w-2xl grid-cols-3 text-xs font-semibold">
-      <button data-tab="list" class="tab-btn py-3 text-amber-400">一覧</button>
-      <button data-tab="post" class="tab-btn py-3 text-zinc-400">＋ 投稿</button>
-      <button data-tab="fav" class="tab-btn py-3 text-zinc-400">お気に入り</button>
+      <button data-tab="list" type="button" class="tab-btn py-3 text-amber-400">一覧</button>
+      <button data-tab="post" type="button" class="tab-btn py-3 text-zinc-400">＋ 投稿</button>
+      <button data-tab="fav" type="button" class="tab-btn py-3 text-zinc-400">お気に入り</button>
     </div>
   </nav>
 
@@ -178,7 +176,6 @@
 
     const $ = (id) => document.getElementById(id);
 
-    // 投稿フォーム用：00〜23時の選択肢を初期化
     (function initHours() {
       const sel = $("fHour");
       sel.innerHTML = Array.from({ length: 24 }, (_, h) => {
@@ -193,7 +190,6 @@
       $("fMinute").value = now.getMinutes() < 30 ? "30" : "00";
     })();
 
-    // 一覧絞り込み用：30分刻みの時間帯を追加
     (function initFilterTimes() {
       const sel = $("filterTime");
       for (let h = 0; h < 24; h++) {
@@ -201,7 +197,7 @@
           const val = `${String(h).padStart(2, "0")}:${m}`;
           const opt = document.createElement("option");
           opt.value = `SLOT_${val}`;
-          opt.textContent = `${val}`;
+          opt.textContent = val;
           sel.appendChild(opt);
         }
       }
@@ -247,7 +243,9 @@
 
     function buildXUrl(post) {
       const raw = (post.entry_url || "").trim();
-      if (/^https?:\/\/(x\.com|twitter\.com)\//i.test(raw)) return raw;
+      if (raw.startsWith("https://x.com/") || raw.startsWith("http://x.com/") || raw.startsWith("https://twitter.com/")) {
+        return raw;
+      }
       const handle = (post.author_name || "").replace(/^@/, "").trim();
       if (/^[A-Za-z0-9_]{1,15}$/.test(handle)) return `https://x.com/${handle}`;
       return "https://x.com/KOUYAKEIZIBAN";
@@ -272,13 +270,13 @@
         const name = escapeHtml(getUserDisplayName(session.user));
         area.innerHTML = `
           <span class="max-w-[120px] truncate text-xs font-semibold text-zinc-200">${name}</span>
-          <button id="logoutBtn" class="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800">ログアウト</button>
+          <button id="logoutBtn" type="button" class="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800">ログアウト</button>
         `;
         $("logoutBtn").onclick = signOut;
         $("loginGate").classList.add("hidden");
         $("postForm").classList.remove("hidden");
       } else {
-        area.innerHTML = `<button id="loginBtn" class="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-black hover:bg-zinc-200">Xログイン</button>`;
+        area.innerHTML = `<button id="loginBtn" type="button" class="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-black hover:bg-zinc-200">Xログイン</button>`;
         $("loginBtn").onclick = signInWithX;
         $("loginGate").classList.remove("hidden");
         $("postForm").classList.add("hidden");
@@ -358,7 +356,16 @@
               <div class="flex flex-wrap items-center gap-1.5">
                 <span class="rounded-full px-2 py-0.5 text-[10px] font-bold ${isClosed ? "bg-zinc-700 text-zinc-300" : "bg-emerald-500/20 text-emerald-300"}">${isClosed ? "締切" : "募集中"}</span>
                 <span class="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-300">${escapeHtml(p.mode || "スクワッド")}</span>
-                ${p.map ? `<span class="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">${escapeHtml(p.map)}</span>` : ""} </div> <h3 class="text-base font-bold text-white leading-snug">${escapeHtml(p.title)}</h3> </div> <button data-fav="${escapeHtml(p.id)}" class="fav-btn rounded-lg border border-zinc-700 px-2.5 py-1 text-xs ${isFav ? "text-amber-400 border-amber-500/50 bg-amber-500/10" : "text-zinc-400"}">${isFav ? "★" : "☆"}</button> </div>  <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-300"> <span>🕒 ${formatDate(p.start_time)}</span> ${p.prize ? `<span>🎁 ${escapeHtml(p.prize)}</span>` : ""}
+                ${p.map ? `<span class="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">${escapeHtml(p.map)}</span>` : ""}
+              </div>
+              <h3 class="text-base font-bold text-white leading-snug">${escapeHtml(p.title)}</h3>
+            </div>
+            <button data-fav="${escapeHtml(p.id)}" type="button" class="fav-btn rounded-lg border border-zinc-700 px-2.5 py-1 text-xs ${isFav ? "text-amber-400 border-amber-500/50 bg-amber-500/10" : "text-zinc-400"}">${isFav ? "★" : "☆"}</button>
+          </div>
+
+          <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-300">
+            <span>🕒 ${formatDate(p.start_time)}</span>
+            ${p.prize ? `<span>🎁 ${escapeHtml(p.prize)}</span>` : ""}
             <span class="text-zinc-400">主催: ${escapeHtml(p.author_name || "主催者")}</span>
           </div>
 
@@ -367,11 +374,11 @@
 
           <div class="flex flex-wrap items-center gap-2 pt-1">
             <a href="${escapeHtml(xUrl)}" target="_blank" rel="noopener noreferrer" class="rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-black hover:bg-zinc-200">${xLabel}</a>
-            <button data-share="${escapeHtml(p.id)}" class="share-btn rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800">共有</button>
+            <button data-share="${escapeHtml(p.id)}" type="button" class="share-btn rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800">共有</button>
             ${isOwner ? `
-              <button data-edit="${escapeHtml(p.id)}" class="edit-btn rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300">編集</button>
-              <button data-toggle="${escapeHtml(p.id)}" class="toggle-btn rounded-xl border border-zinc-600 bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-200">${isClosed ? "再開" : "締切にする"}</button>
-              <button data-del="${escapeHtml(p.id)}" class="del-btn rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-300">削除</button>
+              <button data-edit="${escapeHtml(p.id)}" type="button" class="edit-btn rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300">編集</button>
+              <button data-toggle="${escapeHtml(p.id)}" type="button" class="toggle-btn rounded-xl border border-zinc-600 bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-200">${isClosed ? "再開" : "締切にする"}</button>
+              <button data-del="${escapeHtml(p.id)}" type="button" class="del-btn rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-300">削除</button>
             ` : ""}
           </div>
         </article>
@@ -522,4 +529,32 @@
 
     $("postForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (!session?.user) return show
+      if (!session?.user) return showToast("先にXログインしてください");
+      const iso = new Date(`${$("fDate").value}T${$("fHour").value}:${$("fMinute").value}:00`).toISOString();
+      const id = $("editingId").value;
+      const payload = {
+        title: $("fTitle").value.trim(),
+        start_time: iso,
+        mode: $("fMode").value,
+        map: $("fMap").value,
+        prize: $("fPrize").value.trim(),
+        description: $("fDescription").value.trim(),
+        entry_url: $("fEntryUrl").value.trim(),
+        image_url: currentImageData || null,
+        author_name: getUserDisplayName(session.user)
+      };
+      const { error } = id
+        ? await sb.from("guerrilla_posts").update(payload).eq("id", id)
+        : await sb.from("guerrilla_posts").insert({ ...payload, user_id: session.user.id, status: "open" });
+      if (error) return showToast("保存失敗: " + error.message);
+      showToast(id ? "投稿を更新しました" : "投稿しました！");
+      resetForm();
+      await loadPosts();
+      switchTab("list");
+    });
+
+    sb.auth.getSession().then(({ data }) => { session = data.session ?? null; renderAuth(); loadPosts(); });
+    sb.auth.onAuthStateChange((_e, nextSession) => { session = nextSession; renderAuth(); });
+  </script>
+</body>
+</html>
