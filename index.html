@@ -133,9 +133,9 @@
         </div>
 
         <div>
-          <label class="mb-1 block text-xs font-medium text-zinc-300">フライヤー画像（任意・自動圧縮）</label>
+          <label class="mb-1 block text-xs font-medium text-zinc-300">フライヤー画像（任意・自動圧縮→Storage保存）</label>
           <input id="fImage" type="file" accept="image/*"
-            class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-300 file:mr-3 file:rounded-lg file:border-0 file:bg-zinc-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white" />
+            class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-300 file:mr-3 file:rounded-lg file:border-0 file:bg-zinc-800 file:px-3 py-1.5 file:text-xs file:font-semibold file:text-white" />
           <div id="imagePreviewWrap" class="mt-2 hidden relative">
             <img id="imagePreview" class="max-h-52 w-full rounded-xl object-cover border border-zinc-700" alt="プレビュー" />
             <button type="button" id="removeImageBtn" class="absolute top-2 right-2 rounded-lg bg-black/75 px-2 py-1 text-xs text-white">削除</button>
@@ -171,12 +171,16 @@
   <script>
     const SUPABASE_URL = "https://kgckjmbenxxditdrbxnl.supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_2-wpkOmFdUplpuuF-jBjCw_IVTkarlW";
+    const STORAGE_BUCKET = "flyers";
+    const CLEANUP_HOURS = 6;
 
     const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
     let session = null;
     let allPosts = [];
-    let currentImageData = "";
+    let existingImageUrl = "";
+    let pendingImageBlob = null;
+    let pendingPreviewUrl = "";
     let favIds = new Set(JSON.parse(localStorage.getItem("fav_post_ids") || "[]"));
 
     const $ = (id) => document.getElementById(id);
@@ -256,6 +260,29 @@
       return "https://x.com/KOUYAKEIZIBAN";
     }
 
+    function extractStoragePath(url) {
+      if (!url || !url.includes(`/object/public/${STORAGE_BUCKET}/`)) return null;
+      const part = url.split(`/object/public/${STORAGE_BUCKET}/`)[1];
+      return part ? decodeURIComponent(part.split("?")[0]) : null;
+    }
+
+    async function removeStorageImage(url) {
+      const path = extractStoragePath(url);
+      if (!path) return;
+      await sb.storage.from(STORAGE_BUCKET).remove([path]).catch(() => {});
+    }
+
+    async function uploadFlyerBlob(blob, userId) {
+      const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const { error } = await sb.storage.from(STORAGE_BUCKET).upload(path, blob, {
+        contentType: "image/jpeg",
+        upsert: false
+      });
+      if (error) throw error;
+      const { data } = sb.storage.from(STORAGE_BUCKET).getPublicUrl(path);
+      return data.publicUrl;
+    }
+
     async function signInWithX() {
       const { error } = await sb.auth.signInWithOAuth({
         provider: "x",
@@ -305,8 +332,32 @@
     document.querySelectorAll(".tab-btn").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
     $("gateLoginBtn").addEventListener("click", signInWithX);
 
+    async function cleanupOwnExpiredPosts() {
+      if (!session?.user) return;
+      const cutoff = new Date(Date.now() - CLEANUP_HOURS * 60 * 60 * 1000).toISOString();
+      const { data: expired } = await sb
+        .from("guerrilla_posts")
+        .select("id, image_url")
+        .eq("user_id", session.user.id)
+        .lt("start_time", cutoff);
+      if (!expired?.length) return;
+      for (const row of expired) {
+        await removeStorageImage(row.image_url);
+      }
+      await sb
+        .from("guerrilla_posts")
+        .delete()
+        .eq("user_id", session.user.id)
+        .lt("start_time", cutoff);
+    }
+
     async function loadPosts() {
-      const { data, error } = await sb.from("guerrilla_posts").select("*").order("start_time", { ascending: true });
+      const cutoff = new Date(Date.now() - CLEANUP_HOURS * 60 * 60 * 1000).toISOString();
+      const { data, error } = await sb
+        .from("guerrilla_posts")
+        .select("*")
+        .gte("start_time", cutoff)
+        .order("start_time", { ascending: true });
       if (error) {
         $("postsContainer").innerHTML = `<div class="rounded-2xl border border-red-900/60 bg-red-950/30 p-4 text-xs text-red-300">読み込みエラー: ${escapeHtml(error.message)}</div>`;
         return;
@@ -382,7 +433,7 @@
             <span class="text-zinc-400">主催: ${escapeHtml(p.author_name || "主催者")}</span>
           </div>
 
-          ${p.image_url ? `<img src="${escapeHtml(p.image_url)}" data-zoom="${escapeHtml(p.image_url)}" class="zoom-img max-h-56 w-full cursor-pointer rounded-xl object-cover border border-zinc-800" alt="フライヤー" />` : ""}
+          ${p.image_url ? `<img src="${escapeHtml(p.image_url)}" data-zoom="${escapeHtml(p.image_url)}" loading="lazy" class="zoom-img max-h-56 w-full cursor-pointer rounded-xl object-cover border border-zinc-800" alt="フライヤー" />` : ""}
           ${p.description ? `<p class="whitespace-pre-wrap text-xs leading-relaxed text-zinc-300">${escapeHtml(p.description)}</p>` : ""}
 
           <div class="flex flex-wrap items-center gap-2 pt-1">
@@ -439,8 +490,10 @@
       container.querySelectorAll(".del-btn").forEach((btn) => {
         btn.onclick = async () => {
           if (!confirm("この投稿を削除しますか？")) return;
+          const post = allPosts.find((x) => String(x.id) === String(btn.dataset.del));
           const { error } = await sb.from("guerrilla_posts").delete().eq("id", btn.dataset.del);
           if (error) return showToast("削除失敗: " + error.message);
+          if (post?.image_url) await removeStorageImage(post.image_url);
           showToast("削除しました");
           loadPosts();
         };
@@ -475,6 +528,14 @@
       $("lightbox").classList.remove("flex");
     });
 
+    function clearPendingPreview() {
+      if (pendingPreviewUrl) {
+        URL.revokeObjectURL(pendingPreviewUrl);
+        pendingPreviewUrl = "";
+      }
+      pendingImageBlob = null;
+    }
+
     $("fImage").addEventListener("change", (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
@@ -487,9 +548,14 @@
           canvas.width = Math.round(img.width * scale);
           canvas.height = Math.round(img.height * scale);
           canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-          currentImageData = canvas.toDataURL("image/jpeg", 0.78);
-          $("imagePreview").src = currentImageData;
-          $("imagePreviewWrap").classList.remove("hidden");
+          canvas.toBlob((blob) => {
+            if (!blob) return;
+            clearPendingPreview();
+            pendingImageBlob = blob;
+            pendingPreviewUrl = URL.createObjectURL(blob);
+            $("imagePreview").src = pendingPreviewUrl;
+            $("imagePreviewWrap").classList.remove("hidden");
+          }, "image/jpeg", 0.78);
         };
         img.src = reader.result;
       };
@@ -497,7 +563,8 @@
     });
 
     $("removeImageBtn").addEventListener("click", () => {
-      currentImageData = "";
+      clearPendingPreview();
+      existingImageUrl = "";
       $("fImage").value = "";
       $("imagePreviewWrap").classList.add("hidden");
     });
@@ -508,13 +575,15 @@
       $("submitBtn").textContent = "投稿する";
       $("cancelEditBtn").classList.add("hidden");
       $("postForm").reset();
-      currentImageData = "";
+      clearPendingPreview();
+      existingImageUrl = "";
       $("imagePreviewWrap").classList.add("hidden");
     }
 
     function startEdit(id) {
       const post = allPosts.find((x) => String(x.id) === String(id));
       if (!post) return;
+      clearPendingPreview();
       $("editingId").value = post.id;
       $("formTitle").textContent = "投稿を編集";
       $("submitBtn").textContent = "変更を保存";
@@ -532,9 +601,13 @@
       $("fPrize").value = post.prize || "";
       $("fDescription").value = post.description || "";
       $("fEntryUrl").value = post.entry_url || "";
-      currentImageData = post.image_url || "";
-      if (currentImageData) { $("imagePreview").src = currentImageData; $("imagePreviewWrap").classList.remove("hidden"); }
-      else { $("imagePreviewWrap").classList.add("hidden"); }
+      existingImageUrl = post.image_url || "";
+      if (existingImageUrl) {
+        $("imagePreview").src = existingImageUrl;
+        $("imagePreviewWrap").classList.remove("hidden");
+      } else {
+        $("imagePreviewWrap").classList.add("hidden");
+      }
       switchTab("post");
     }
 
@@ -543,31 +616,58 @@
     $("postForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!session?.user) return showToast("先にXログインしてください");
-      const iso = new Date(`${$("fDate").value}T${$("fHour").value}:${$("fMinute").value}:00`).toISOString();
-      const id = $("editingId").value;
-      const payload = {
-        title: $("fTitle").value.trim(),
-        start_time: iso,
-        mode: $("fMode").value,
-        map: $("fMap").value,
-        prize: $("fPrize").value.trim(),
-        description: $("fDescription").value.trim(),
-        entry_url: $("fEntryUrl").value.trim(),
-        image_url: currentImageData || null,
-        author_name: getUserDisplayName(session.user)
-      };
-      const { error } = id
-        ? await sb.from("guerrilla_posts").update(payload).eq("id", id)
-        : await sb.from("guerrilla_posts").insert({ ...payload, user_id: session.user.id, status: "open" });
-      if (error) return showToast("保存失敗: " + error.message);
-      showToast(id ? "投稿を更新しました" : "投稿しました！");
-      resetForm();
-      await loadPosts();
-      switchTab("list");
+      const btn = $("submitBtn");
+      btn.disabled = true;
+      try {
+        const iso = new Date(`${$("fDate").value}T${$("fHour").value}:${$("fMinute").value}:00`).toISOString();
+        const id = $("editingId").value;
+        let imageUrl = existingImageUrl || null;
+
+        if (pendingImageBlob) {
+          imageUrl = await uploadFlyerBlob(pendingImageBlob, session.user.id);
+          if (id && existingImageUrl && existingImageUrl !== imageUrl) {
+            await removeStorageImage(existingImageUrl);
+          }
+        }
+
+        const payload = {
+          title: $("fTitle").value.trim(),
+          start_time: iso,
+          mode: $("fMode").value,
+          map: $("fMap").value,
+          prize: $("fPrize").value.trim(),
+          description: $("fDescription").value.trim(),
+          entry_url: $("fEntryUrl").value.trim(),
+          image_url: imageUrl,
+          author_name: getUserDisplayName(session.user)
+        };
+        const { error } = id
+          ? await sb.from("guerrilla_posts").update(payload).eq("id", id)
+          : await sb.from("guerrilla_posts").insert({ ...payload, user_id: session.user.id, status: "open" });
+        if (error) return showToast("保存失敗: " + error.message);
+        showToast(id ? "投稿を更新しました" : "投稿しました！");
+        resetForm();
+        await loadPosts();
+        switchTab("list");
+      } catch (err) {
+        showToast("画像アップロード失敗: " + (err?.message || err));
+      } finally {
+        btn.disabled = false;
+      }
     });
 
-    sb.auth.getSession().then(({ data }) => { session = data.session ?? null; renderAuth(); loadPosts(); });
-    sb.auth.onAuthStateChange((_e, nextSession) => { session = nextSession; renderAuth(); });
+    sb.auth.getSession().then(async ({ data }) => {
+      session = data.session ?? null;
+      renderAuth();
+      await cleanupOwnExpiredPosts();
+      await loadPosts();
+    });
+    sb.auth.onAuthStateChange(async (_e, nextSession) => {
+      session = nextSession;
+      renderAuth();
+      await cleanupOwnExpiredPosts();
+      await loadPosts();
+    });
     setInterval(() => { renderPosts(); renderFavs(); }, 60 * 1000);
   </script>
 </body>
