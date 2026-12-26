@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>荒野ゲリラ掲示板</title>
   <link rel="manifest" href="/manifest.json" />
-<link rel="apple-touch-icon" sizes="180x180" href="/logo.jpg.JPG?v=1" />
-<meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<meta name="theme-color" content="#09090b" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/logo.jpg.JPG?v=1" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#09090b" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
@@ -316,6 +316,13 @@
       renderFavs();
     }
 
+    function isExpiredPost(p) {
+      if (!p.start_time) return false;
+      const startMs = new Date(p.start_time).getTime();
+      if (Number.isNaN(startMs)) return false;
+      return startMs <= Date.now();
+    }
+
     function filterPosts(list) {
       const q = $("searchInput").value.trim().toLowerCase();
       const mode = $("filterMode").value;
@@ -325,6 +332,7 @@
       const todayStr = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
 
       return list.filter((p) => {
+        if (isExpiredPost(p)) return false;
         if (q) {
           const hay = `${p.title || ""} ${p.description || ""} ${p.prize || ""} ${p.author_name || ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -336,7 +344,7 @@
           if (time === "TODAY") {
             if (`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}` !== todayStr) return false;
           } else if (time === "UPCOMING") {
-            if (d.getTime() < now.getTime() - 3600 * 1000) return false;
+            if (d.getTime() <= now.getTime()) return false;
           } else if (time.startsWith("SLOT_")) {
             const target = time.replace("SLOT_", "");
             const pTime = `${String(d.getHours()).padStart(2, "0")}:${d.getMinutes() >= 30 ? "30" : "00"}`;
@@ -450,7 +458,7 @@
 
     function renderFavs() {
       const container = $("favContainer");
-      const list = allPosts.filter((p) => favIds.has(String(p.id)));
+      const list = allPosts.filter((p) => favIds.has(String(p.id)) && !isExpiredPost(p));
       container.innerHTML = list.length
         ? list.map(postCardHtml).join("")
         : `<div class="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">お気に入り登録された投稿はまだありません</div>`;
@@ -560,6 +568,7 @@
 
     sb.auth.getSession().then(({ data }) => { session = data.session ?? null; renderAuth(); loadPosts(); });
     sb.auth.onAuthStateChange((_e, nextSession) => { session = nextSession; renderAuth(); });
+    setInterval(() => { renderPosts(); renderFavs(); }, 60 * 1000);
   </script>
 </body>
 </html>
