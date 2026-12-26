@@ -197,7 +197,20 @@ async function createGuerrillaPost(payload) {
           const t = setInterval(() => setNowMs(Date.now()), 30000);
           return () => clearInterval(t);
         }, []);
-
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const rows = await fetchGuerrillaPosts();
+        if (active && Array.isArray(rows) && rows.length > 0) {
+          setPosts(rows);
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
         useEffect(() => {
           try { localStorage.setItem(STORAGE_POSTS, JSON.stringify(posts)); } catch {}
         }, [posts]);
