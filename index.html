@@ -641,9 +641,18 @@
           image_url: imageUrl,
           author_name: getUserDisplayName(session.user)
         };
-        const { error } = id
-          ? await sb.from("guerrilla_posts").update(payload).eq("id", id)
-          : await sb.from("guerrilla_posts").insert({ ...payload, user_id: session.user.id, status: "open" });
+          if (!session?.user?.id) {
+    showToast("投稿するにはXでログインしてください");
+    return;
+  }
+
+  const { error } = id
+    ? await sb.from("guerrilla_posts").update(payload).eq("id", id)
+    : await sb.from("guerrilla_posts").insert({
+        ...payload,
+        author_id: session.user.id,
+        status: "open",
+      });
         if (error) return showToast("保存失敗: " + error.message);
         showToast(id ? "投稿を更新しました" : "投稿しました！");
         resetForm();
