@@ -51,20 +51,19 @@
           </select>
         </div>
       </div>
-    <!-- ▼ 目印①：postsContainer の直前に貼る -->
-    <div class="flex items-center justify-between mb-3">
-      <span class="text-xs text-zinc-400">開催順一覧</span>
-      <button
-        id="refreshBtn"
-        type="button"
-        class="px-3 py-1.5 rounded-lg bg-zinc-800 text-xs font-medium active:scale-95"
-      >
-        ↻ 更新
-      </button>
-    </div>
-    <!-- ▲ 目印①ここまで -->
 
-    <div id="postsContainer" class="space-y-3"></div>
+      <div class="flex items-center justify-between mb-3">
+        <span class="text-xs text-zinc-400">開催順一覧</span>
+        <button
+          id="refreshBtn"
+          type="button"
+          class="px-3 py-1.5 rounded-lg bg-zinc-800 text-xs font-medium active:scale-95"
+        >
+          ↻ 更新
+        </button>
+      </div>
+
+      <div id="postsContainer" class="space-y-3"></div>
     </section>
 
     <section id="viewPost" class="hidden">
@@ -178,6 +177,30 @@
     <img id="lightboxImg" class="max-h-[90vh] max-w-full rounded-xl object-contain" alt="拡大画像" />
   </div>
 
+  <!-- 投稿完了後の3択モーダル -->
+  <div id="postDoneModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 p-4">
+    <div class="w-full max-w-xs rounded-2xl border border-zinc-700 bg-zinc-900 p-5 text-center space-y-4 shadow-2xl">
+      <div class="space-y-1">
+        <p class="text-base font-bold text-white">投稿しました！</p>
+        <p class="text-xs text-zinc-400">次の操作を選んでください</p>
+      </div>
+      <div class="space-y-2.5">
+        <button id="doneXBtn" type="button"
+          class="w-full rounded-xl bg-white py-2.5 text-sm font-bold text-black hover:bg-zinc-200 active:scale-[0.99] transition">
+          Xで投稿する
+        </button>
+        <button id="doneContinueBtn" type="button"
+          class="w-full rounded-xl bg-amber-500 py-2.5 text-sm font-bold text-black hover:bg-amber-400 active:scale-[0.99] transition">
+          続けて投稿する
+        </button>
+        <button id="doneCloseBtn" type="button"
+          class="w-full rounded-xl border border-zinc-700 bg-zinc-950 py-2.5 text-sm font-semibold text-zinc-300 hover:bg-zinc-800 active:scale-[0.99] transition">
+          閉じる
+        </button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="pointer-events-none fixed bottom-20 left-1/2 z-50 hidden -translate-x-1/2 rounded-full bg-zinc-800 px-4 py-2 text-xs font-semibold text-white shadow-lg"></div>
 
   <script>
@@ -194,6 +217,7 @@
     let pendingImageBlob = null;
     let pendingPreviewUrl = "";
     let favIds = new Set(JSON.parse(localStorage.getItem("fav_post_ids") || "[]"));
+    let latestPostedForX = null;
 
     const $ = (id) => document.getElementById(id);
 
@@ -270,6 +294,25 @@
       const handle = (post.author_name || "").replace(/^@/, "").trim();
       if (/^[A-Za-z0-9_]{1,15}$/.test(handle)) return `https://x.com/${handle}`;
       return "https://x.com/KOUYAKEIZIBAN";
+    }
+
+    function openPostDoneModal(post) {
+      latestPostedForX = post || null;
+      const modal = $("postDoneModal");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+
+    function closePostDoneModal() {
+      const modal = $("postDoneModal");
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    function openXPost(post) {
+      const desc = (post?.description || "").trim();
+      const url = `https://x.com/intent/tweet?text=${encodeURIComponent(desc)}`;
+      window.open(url, "_blank", "noopener,noreferrer");
     }
 
     function extractStoragePath(url) {
@@ -350,7 +393,7 @@
       const { data: expired } = await sb
         .from("guerrilla_posts")
         .select("id, image_url")
-        .eq("user_id", session.user.id)
+        .eq("author_id", session.user.id)
         .lt("start_time", cutoff);
       if (!expired?.length) return;
       for (const row of expired) {
@@ -359,7 +402,7 @@
       await sb
         .from("guerrilla_posts")
         .delete()
-        .eq("user_id", session.user.id)
+        .eq("author_id", session.user.id)
         .lt("start_time", cutoff);
     }
 
@@ -419,7 +462,7 @@
     }
 
     function postCardHtml(p) {
-      const isOwner = Boolean(session?.user && p.user_id === session.user.id);
+      const isOwner = Boolean(session?.user && p.author_id === session.user.id);
       const isClosed = p.status === "closed";
       const isFav = favIds.has(String(p.id));
       const xUrl = buildXUrl(p);
@@ -496,7 +539,7 @@
           const { error } = await sb.from("guerrilla_posts").update({ status: next }).eq("id", post.id);
           if (error) return showToast("更新失敗: " + error.message);
           showToast(next === "closed" ? "締切にしました" : "募集を再開しました");
-          loadPosts();
+          await loadPosts();
         };
       });
       container.querySelectorAll(".del-btn").forEach((btn) => {
@@ -507,7 +550,7 @@
           if (error) return showToast("削除失敗: " + error.message);
           if (post?.image_url) await removeStorageImage(post.image_url);
           showToast("削除しました");
-          loadPosts();
+          await loadPosts();
         };
       });
     }
@@ -627,9 +670,13 @@
 
     $("postForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (!session?.user) return showToast("先にXログインしてください");
+      if (!session?.user?.id) {
+        showToast("投稿するにはXでログインしてください");
+        return;
+      }
       const btn = $("submitBtn");
       btn.disabled = true;
+      let uploadedNewUrl = null;
       try {
         const iso = new Date(`${$("fDate").value}T${$("fHour").value}:${$("fMinute").value}:00`).toISOString();
         const id = $("editingId").value;
@@ -637,9 +684,7 @@
 
         if (pendingImageBlob) {
           imageUrl = await uploadFlyerBlob(pendingImageBlob, session.user.id);
-          if (id && existingImageUrl && existingImageUrl !== imageUrl) {
-            await removeStorageImage(existingImageUrl);
-          }
+          uploadedNewUrl = imageUrl;
         }
 
         const payload = {
@@ -653,28 +698,54 @@
           image_url: imageUrl,
           author_name: getUserDisplayName(session.user)
         };
-          if (!session?.user?.id) {
-    showToast("投稿するにはXでログインしてください");
-    return;
-  }
 
-  const { error } = id
-    ? await sb.from("guerrilla_posts").update(payload).eq("id", id)
-    : await sb.from("guerrilla_posts").insert({
-        ...payload,
-        author_id: session.user.id,
-        status: "open",
-      });
-        if (error) return showToast("保存失敗: " + error.message);
-        showToast(id ? "投稿を更新しました" : "投稿しました！");
-        resetForm();
-        await loadPosts();
-        switchTab("list");
+        const { error } = id
+          ? await sb.from("guerrilla_posts").update(payload).eq("id", id)
+          : await sb.from("guerrilla_posts").insert({
+              ...payload,
+              author_id: session.user.id,
+              status: "open",
+            });
+        if (error) {
+          if (uploadedNewUrl) await removeStorageImage(uploadedNewUrl);
+          return showToast("保存失敗: " + error.message);
+        }
+        if (id && uploadedNewUrl && existingImageUrl && existingImageUrl !== uploadedNewUrl) {
+          await removeStorageImage(existingImageUrl);
+        }
+
+        if (id) {
+          showToast("投稿を更新しました");
+          resetForm();
+          await loadPosts();
+          switchTab("list");
+        } else {
+          resetForm();
+          await loadPosts();
+          openPostDoneModal(payload);
+        }
       } catch (err) {
+        if (uploadedNewUrl) await removeStorageImage(uploadedNewUrl);
         showToast("画像アップロード失敗: " + (err?.message || err));
       } finally {
         btn.disabled = false;
       }
+    });
+
+    $("doneContinueBtn")?.addEventListener("click", () => {
+      closePostDoneModal();
+      switchTab("post");
+    });
+
+    $("doneXBtn")?.addEventListener("click", () => {
+      if (latestPostedForX) openXPost(latestPostedForX);
+      closePostDoneModal();
+      switchTab("list");
+    });
+
+    $("doneCloseBtn")?.addEventListener("click", () => {
+      closePostDoneModal();
+      switchTab("list");
     });
 
     sb.auth.getSession().then(async ({ data }) => {
@@ -690,31 +761,32 @@
       await loadPosts();
     });
     setInterval(() => { renderPosts(); renderFavs(); }, 60 * 1000);
+
     let isRefreshingPosts = false;
 
-async function refreshPostsSafely(showDoneToast = false) {
-  if (isRefreshingPosts) return;
-  isRefreshingPosts = true;
-  const btn = document.getElementById("refreshBtn");
-  if (btn) btn.disabled = true;
-  try {
-    await loadPosts();
-    if (showDoneToast) showToast("最新に更新しました");
-  } finally {
-    isRefreshingPosts = false;
-    if (btn) btn.disabled = false;
-  }
-}
+    async function refreshPostsSafely(showDoneToast = false) {
+      if (isRefreshingPosts) return;
+      isRefreshingPosts = true;
+      const btn = $("refreshBtn");
+      if (btn) btn.disabled = true;
+      try {
+        await loadPosts();
+        if (showDoneToast) showToast("最新に更新しました");
+      } finally {
+        isRefreshingPosts = false;
+        if (btn) btn.disabled = false;
+      }
+    }
 
-document.getElementById("refreshBtn")?.addEventListener("click", () => {
-  refreshPostsSafely(true);
-});
+    $("refreshBtn")?.addEventListener("click", () => {
+      refreshPostsSafely(true);
+    });
 
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
-    refreshPostsSafely(false);
-  }
-});
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        refreshPostsSafely(false);
+      }
+    });
   </script>
 </body>
 </html>
