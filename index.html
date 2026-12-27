@@ -691,6 +691,31 @@
       await loadPosts();
     });
     setInterval(() => { renderPosts(); renderFavs(); }, 60 * 1000);
+    let isRefreshingPosts = false;
+
+async function refreshPostsSafely(showDoneToast = false) {
+  if (isRefreshingPosts) return;
+  isRefreshingPosts = true;
+  const btn = document.getElementById("refreshBtn");
+  if (btn) btn.disabled = true;
+  try {
+    await loadPosts();
+    if (showDoneToast) showToast("最新に更新しました");
+  } finally {
+    isRefreshingPosts = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
+document.getElementById("refreshBtn")?.addEventListener("click", () => {
+  refreshPostsSafely(true);
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    refreshPostsSafely(false);
+  }
+});
   </script>
 </body>
 </html>
